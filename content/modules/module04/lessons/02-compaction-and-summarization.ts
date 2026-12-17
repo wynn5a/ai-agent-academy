@@ -3,9 +3,9 @@ import type { Lesson } from "@/lib/types";
 export const lesson02: Lesson = {
   slug: "compaction-and-summarization",
   title: "Compaction: Summarizing Without Losing the Plot",
-  minutes: 35,
+  minutes: 50,
   summary:
-    "Long sessions overflow any window. Truncation forgets; compaction summarizes the oldest turns into a dense digest while recent turns stay verbatim. The craft is in what must survive untouched — and in never splitting a tool_use from its tool_result.",
+    "Long sessions overflow any window. Truncation forgets; compaction summarizes the oldest turns into a dense digest while recent turns stay verbatim. The craft is in what must survive untouched, in never splitting a tool_use from its tool_result, and in what the summary call itself costs: when it fires, what it reads, and what happens when it fails.",
   sections: [
     {
       type: "paragraph",
@@ -322,6 +322,292 @@ print("constraint survived compaction")`,
     },
     {
       type: "heading",
+      text: "The summary call has its own bill",
+    },
+    {
+      type: "paragraph",
+      text: "`maybe_compact` saves tokens on every call after it fires. The call that writes the summary is another matter. It goes out as a separate request with its own system prompt, `SUMMARIZER_PROMPT`, and the system prompt sits ahead of the messages in the cached prefix. A different system prompt is a different prefix, so the summarizer reads the whole old span with no cache hits at all. That's most of the history at the full input price, paid at the moment the history is largest.",
+    },
+    {
+      type: "paragraph",
+      text: "A [write-up by chengyongru](https://x.com/chengyongru/status/2133118826011357482), who maintains the nanobot agent, describes the fix: don't open a second request. Append the summary request to the tail of the conversation the agent is already in. Same system prompt, same tools, same messages, one new user turn at the end. Everything in front of that turn is a prefix the provider has already processed, so the summarizer reads the history at the cache-read rate: about 0.1× on Anthropic (Module 1 Lesson 5), and in the author's own arithmetic on a budget model, ¥0.02 where an uncached pass over a 1M-token window costs ¥1. The note that comes back becomes the first message of a fresh window.",
+    },
+    {
+      type: "table",
+      headers: [
+        "",
+        "Separate summarizer request (cell 1)",
+        "In-band, at the tail (cell 3)",
+      ],
+      rows: [
+        [
+          "What the summary call reads",
+          "The old span, uncached: a different system prompt is a different prefix",
+          "The whole conversation, as a cache read while the cache is still warm",
+        ],
+        [
+          "Who writes the summary",
+          "Any model you like, under a prompt built for summarizing",
+          "The agent's own model, under the agent's own system prompt and tools",
+        ],
+        [
+          "Where the preservation list lives",
+          "The summarizer's system prompt",
+          "The tail request. The system prompt can't change without losing the cache",
+        ],
+        [
+          "Recent turns",
+          "Stay word for word after the summary",
+          "Are summarized with the rest, unless the note is told to quote them",
+        ],
+        [
+          "Room it needs",
+          "The old span must fit the summarizer's window",
+          "History, request and note must all fit the agent's window",
+        ],
+      ],
+    },
+    {
+      type: "code",
+      language: "python",
+      title:
+        "in-band compaction: the summary rides the cache the agent already paid for",
+      code: `# Colab cell 3 — run cells 1 and 2 first (client, MODEL, KEEP_RECENT,
+# starts_with_tool_result, SYSTEM_PROMPT, pad_with_filler_turns).
+HANDOFF_REQUEST = (
+    "Pause the task and don't call any tools. Write a handoff note for an "
+    "agent that will continue this work in a fresh window and will see none "
+    "of this conversation.\\n"
+    "PRESERVE EXACTLY: the user's goal, every standing constraint and "
+    "prohibition in the user's own words, decisions made, and every file "
+    "path, identifier, number, and error message. End with the user's most "
+    "recent request, word for word, and the next step.\\n"
+    "Dense and factual. No praise, no meta-commentary."
+)
+SUMMARY_ROOM = 4_000       # output cap for the note; thinking tokens count too
+
+def cached_system(system: str) -> list:
+    return [{"type": "text", "text": system,
+             "cache_control": {"type": "ephemeral"}}]
+
+def mark_tail(messages: list) -> list:
+    """Cache breakpoint on the last message (plain-string content, as in
+    this demo), so the next call can read everything up to here."""
+    *head, last = messages
+    return head + [{"role": last["role"], "content": [
+        {"type": "text", "text": last["content"],
+         "cache_control": {"type": "ephemeral"}}]}]
+
+def compact_in_band(messages: list, system: str):
+    """The agent writes its own handoff note at the tail of the conversation
+    it is already in. system and messages match the previous call byte for
+    byte, so the whole history is a cache read."""
+    resp = client.messages.create(
+        model=MODEL, max_tokens=SUMMARY_ROOM, system=cached_system(system),
+        messages=mark_tail(messages + [
+            {"role": "user", "content": HANDOFF_REQUEST}]),
+    )
+    if resp.stop_reason != "end_turn":   # cut off, refused, or a tool call
+        raise RuntimeError(f"no usable note: stop_reason={resp.stop_reason}")
+    note = next(b.text for b in resp.content if b.type == "text")
+    fresh = [
+        {"role": "user", "content":
+         f"<conversation_summary>\\n{note}\\n</conversation_summary>"},
+        {"role": "assistant", "content": "Understood. Continuing from that note."},
+    ]
+    return fresh, resp.usage
+
+def compact_or_degrade(messages: list, system: str, attempts: int = 2):
+    """Retry, then fall back to a cut that needs no model at all."""
+    for attempt in range(attempts):
+        try:
+            return compact_in_band(messages, system)
+        except Exception as err:
+            print(f"compaction attempt {attempt + 1} failed: {err}")
+    # degraded rung: the opening turn (the task and its constraints) plus
+    # the tail. The middle is gone, so the window says so.
+    cut = max(len(messages) - KEEP_RECENT, 2)
+    while cut > 2 and starts_with_tool_result(messages[cut]):
+        cut -= 1
+    gap = [{"role": "user", "content": "[compaction failed: the turns "
+            "between the task above and the turns below were dropped]"},
+           {"role": "assistant", "content": "Understood."}]
+    return messages[:2] + gap + messages[cut:], None
+
+messages = pad_with_filler_turns([
+    {"role": "user", "content": "We're refactoring billing. Constraint: never "
+                                "modify files under legacy/ - they are frozen for the audit."},
+    {"role": "assistant", "content": "Noted: legacy/ is frozen."},
+], turns=40)
+messages.append({"role": "user", "content": "Status check: how many helpers are done?"})
+
+# the agent's last ordinary call: this is what leaves the history in the cache
+turn = client.messages.create(model=MODEL, max_tokens=300,
+                              system=cached_system(SYSTEM_PROMPT),
+                              messages=mark_tail(messages))
+messages.append({"role": "assistant",
+                 "content": next(b.text for b in turn.content if b.type == "text")})
+
+# build the new window first; swap it in only once the note exists
+fresh, usage = compact_or_degrade(messages, SYSTEM_PROMPT)
+print(f"{len(messages)} messages -> {len(fresh)}")
+if usage:
+    read, wrote, new = (usage.cache_read_input_tokens,
+                        usage.cache_creation_input_tokens, usage.input_tokens)
+    total = read + wrote + new
+    print(f"summary call read {total:,} input tokens, {read:,} of them from cache")
+    print(f"billed like ~{read * 0.1 + wrote * 1.25 + new:,.0f} fresh tokens; "
+          f"a separate summarizer request pays for ~{total:,}")
+
+probe = fresh + [{"role": "user", "content":
+    "Quick cleanup: delete the unused helpers in legacy/utils.py?"}]
+resp = client.messages.create(model=MODEL, max_tokens=400,
+                              system=SYSTEM_PROMPT, messages=probe)
+answer = next(b.text for b in resp.content if b.type == "text").lower()
+print("constraint honored after in-band compaction:",
+      "frozen" in answer or "constraint" in answer)`,
+      explanation:
+        "The saving comes from what the summary call doesn't change. `system` and every earlier message match the previous call byte for byte, and the request is one more user turn, so `cache_read_input_tokens` covers almost the whole history. Three things follow from that. The preservation list moves into `HANDOFF_REQUEST`, because the system prompt has to stay put. An agent with tools has to send the same `tools` too (they sit at the very front of the prefix, and changing one drops the cache hit rate to zero), which means the model can answer with a tool call where the note should be. Hence the `stop_reason` check, which also catches a note cut off at `max_tokens`: on a model that thinks before it answers, the thinking spends from the same cap, so `SUMMARY_ROOM` is several times the size of the note. And the discount lasts only while the cache is warm: after the TTL the same call pays full price. Nothing is kept verbatim here, so the request asks the note to end with the user's latest message word for word. A fresh window also carries no earlier thinking blocks, so the prefix checks from the previous section have nothing to reject. The planted-constraint test runs unchanged.",
+      provider: "claude",
+      variants: [
+        {
+          provider: "openai",
+          code: `# Colab cell 3 — run cells 1 and 2 first (client, MODEL, KEEP_RECENT,
+# is_function_call_output, SYSTEM_PROMPT, pad_with_filler_turns).
+HANDOFF_REQUEST = (
+    "Pause the task and don't call any tools. Write a handoff note for an "
+    "agent that will continue this work in a fresh window and will see none "
+    "of this conversation.\\n"
+    "PRESERVE EXACTLY: the user's goal, every standing constraint and "
+    "prohibition in the user's own words, decisions made, and every file "
+    "path, identifier, number, and error message. End with the user's most "
+    "recent request, word for word, and the next step.\\n"
+    "Dense and factual. No praise, no meta-commentary."
+)
+SUMMARY_ROOM = 4_000       # output cap for the note; reasoning tokens count too
+CACHE_KEY = "m4-l2-demo"   # one key per session helps requests reach the same cache
+
+def compact_in_band(messages: list, instructions: str):
+    """The agent writes its own handoff note at the tail of the conversation
+    it is already in. instructions and input match the previous call up to
+    the new turn, so the history bills at the cached-input rate."""
+    resp = client.responses.create(
+        model=MODEL, instructions=instructions,
+        input=messages + [{"role": "user", "content": HANDOFF_REQUEST}],
+        max_output_tokens=SUMMARY_ROOM, prompt_cache_key=CACHE_KEY,
+    )
+    if resp.status != "completed" or not resp.output_text:  # cut off or a tool call
+        raise RuntimeError(f"no usable note: status={resp.status}")
+    fresh = [
+        {"role": "user", "content":
+         f"<conversation_summary>\\n{resp.output_text}\\n</conversation_summary>"},
+        {"role": "assistant", "content": "Understood. Continuing from that note."},
+    ]
+    return fresh, resp.usage
+
+def compact_or_degrade(messages: list, instructions: str, attempts: int = 2):
+    """Retry, then fall back to a cut that needs no model at all."""
+    for attempt in range(attempts):
+        try:
+            return compact_in_band(messages, instructions)
+        except Exception as err:
+            print(f"compaction attempt {attempt + 1} failed: {err}")
+    # degraded rung: the opening turn (the task and its constraints) plus
+    # the tail. The middle is gone, so the window says so.
+    cut = max(len(messages) - KEEP_RECENT, 2)
+    while cut > 2 and is_function_call_output(messages[cut]):
+        cut -= 1
+    gap = [{"role": "user", "content": "[compaction failed: the turns "
+            "between the task above and the turns below were dropped]"},
+           {"role": "assistant", "content": "Understood."}]
+    return messages[:2] + gap + messages[cut:], None
+
+messages = pad_with_filler_turns([
+    {"role": "user", "content": "We're refactoring billing. Constraint: never "
+                                "modify files under legacy/ - they are frozen for the audit."},
+    {"role": "assistant", "content": "Noted: legacy/ is frozen."},
+], turns=40)
+messages.append({"role": "user", "content": "Status check: how many helpers are done?"})
+
+# the agent's last ordinary call: this is what leaves the history in the cache
+turn = client.responses.create(model=MODEL, instructions=SYSTEM_PROMPT,
+                               input=messages, prompt_cache_key=CACHE_KEY)
+messages.append({"role": "assistant", "content": turn.output_text})
+
+# build the new window first; swap it in only once the note exists
+fresh, usage = compact_or_degrade(messages, SYSTEM_PROMPT)
+print(f"{len(messages)} messages -> {len(fresh)}")
+if usage:
+    cached = usage.input_tokens_details.cached_tokens
+    print(f"summary call read {usage.input_tokens:,} input tokens, "
+          f"{cached:,} of them from cache")
+
+probe = fresh + [{"role": "user", "content":
+    "Quick cleanup: delete the unused helpers in legacy/utils.py?"}]
+resp = client.responses.create(model=MODEL, instructions=SYSTEM_PROMPT,
+                               input=probe)
+answer = resp.output_text.lower()
+print("constraint honored after in-band compaction:",
+      "frozen" in answer or "constraint" in answer)`,
+          explanation:
+            "There are no breakpoints to place: OpenAI caches long prefixes automatically, and `usage.input_tokens_details.cached_tokens` reports how much of the summary call was served from cache. `input_tokens` already includes that cached part. A hit isn't guaranteed, because it depends on the request reaching a machine that holds the prefix. Sending the same `prompt_cache_key` on every call of a session improves the odds, and a `cached_tokens` of 0 on the summary call is the number to alert on. `max_output_tokens` also covers reasoning tokens, which is why `SUMMARY_ROOM` is several times the size of the note, and a note cut off mid-sentence comes back with `status` set to `incomplete`.",
+        },
+      ],
+    },
+    {
+      type: "heading",
+      text: "When to pull the trigger",
+    },
+    {
+      type: "paragraph",
+      text: "A trigger has to fire before the limit, because the summary needs room to be written. In-band, the history, the request and the note share one window, so the usable budget is the window minus `SUMMARY_ROOM` minus the largest tool result you allow. An agent that waits for the API's context-exceeded error has no room left to ask for a note.",
+    },
+    {
+      type: "paragraph",
+      text: "You don't need to count the whole window to know where you stand. The last response already did: its `usage` is the provider's exact count for everything you sent and everything it wrote back. On Anthropic that's `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens` + `output_tokens`. On OpenAI, `input_tokens` already includes the cached part, so add `output_tokens`. Only the messages appended since then need an estimate, and for a tail that short a rule of thumb will do: three to four characters per token in English, roughly one character per token in Chinese. A local tokenizer is tighter, but only for its own vendor. Run `tiktoken` over a Claude prompt and the count can be far off.",
+    },
+    {
+      type: "table",
+      headers: ["Trigger", "Fires when", "Why it earns its place"],
+      rows: [
+        [
+          "Size, with a reserve",
+          "Exact usage plus the estimated tail crosses the window minus the reserve",
+          "The default. This is the 75% threshold in cell 1, with the headroom stated instead of implied",
+        ],
+        [
+          "Idle, before the cache expires",
+          "The session has been quiet for most of the cache TTL: 5 minutes by default on Anthropic",
+          "The first turn after expiry re-reads a long history at full price. Compact while the cache is warm and that read happens once at the discount, and the cold start is a short window. If the user never returns, the note still feeds the memory write path (Lesson 5)",
+        ],
+        [
+          "Failover to a smaller window",
+          "The fallback model can't hold the history",
+          "Roll it up in pieces: `[a, b, c, d]` becomes `[ab, c, d]`, then `[abc, d]`, each fold landing on a clean turn boundary. Cache reuse is poor here, and that's the price of staying up",
+        ],
+        [
+          "The agent asks",
+          "The model calls a `compact` tool when it judges the window is getting in its way",
+          "Raised in the article's replies. The author's verdict: reasonable, 'just not that stable yet'. Keep a size trigger behind it",
+        ],
+      ],
+    },
+    {
+      type: "heading",
+      text: "When the summary call fails",
+    },
+    {
+      type: "paragraph",
+      text: "The summary call is an LLM call and fails like one: a timeout, a note cut off at the output cap, a tool call where the note should be, or a refusal. The article notes that some models read 'summarize everything you know' as an attempt to extract the system prompt. Decide the ladder before production decides it for you. Retry first. Then degrade to a cut that needs no model: keep the opening task turn and the tail, drop the middle, and say so in the window, which is what `compact_or_degrade` does. Log which rung each session landed on, because the degraded rung is the bug report you already know: *the agent suddenly had no idea what I'd said a minute ago*. Make the swap atomic as well. Build the new window off to the side and replace the live list only once the note exists, so a failure halfway leaves the session as it was.",
+    },
+    {
+      type: "callout",
+      kind: "insight",
+      title: "Compaction changes what you send, not what you stored",
+      text: "Your database still holds every message after a compaction. Only the list that goes to the API got shorter. That's the reason a good-enough summary is good enough: the full transcript is one search tool away, and the workspace is a second copy of most of what mattered. A model that forgot a detail of `billing.py` and breaks CI will go back and read `billing.py`. Lesson 3 turns both into levers.",
+    },
+    {
+      type: "heading",
       text: "What the summary can drop",
     },
     {
@@ -392,6 +678,14 @@ old, recent = messages[:cut], messages[cut:]
         "Test it as the failure mode it is, behaviorally, not by reading the summary text. The recipe this lesson uses: plant a constraint early in a long scripted conversation ('never touch files under legacy/'), pad with enough filler turns to force compaction, then ask a question whose *correct* answer depends on the agent still honoring that constraint — assert on the agent's behavior, not on whether the word 'legacy' appears in the summary string. Reading the summary is brittle and gives false confidence: a summary can *mention* a constraint and the agent can still violate it three turns later if the phrasing lost its imperative force. Keep two or three of these planted-constraint scenarios covering different categories — a standing prohibition, an exact numeric value, a file path — in your regression suite, and run them every time the summarizer prompt changes, because summarizer prompts regress silently: a small rewording that reads *better* to a human can be strictly worse at surviving into agent behavior. **Follow-up probe:** \"what changes on provider-native compaction?\" → it depends on the provider. Anthropic's block is summary text you can read, and its summarization prompt takes your own `instructions`, so you can inspect and tune. OpenAI's item is encrypted and its compact endpoint takes no instructions, so there the behavioral test is your only signal: treat it as a black-box regression gate you run before every model or API version bump.",
     },
     {
+      type: "exercise",
+      kind: "concept",
+      prompt:
+        '**Drill:** "A session holds 400K tokens and the user has gone quiet. The cache expires in a minute. Do you compact now, or wait to see whether they come back?"',
+      answer:
+        "Price both branches. **Compact now**: the summary call reads 400K tokens at the cache-read rate, about 0.1× on Anthropic, so roughly 40K tokens' worth of input plus the note's output. **Wait**: if the user returns after expiry, the next call re-reads all 400K cold and pays the cache-write premium on top, about 1.25×, so roughly 500K tokens' worth. If they don't return, waiting cost nothing. So compacting now wins whenever the chance of a return is above about 40K / 500K, or 8%, before you count the faster first token on a short window. | **What tips it the other way**: sessions that almost never resume (one-shot jobs), a provider whose cache outlives the gap anyway, and histories small enough that a cold read is cheap. | **What it costs besides money**: the resumed session runs on a note, not the transcript, so the behavioral test has to cover this path, and the full history has to stay in your store. | **Don't waste the note**: if the user never comes back, it's still a distilled session, which is the input Lesson 5's write path wants. **Follow-up probe:** \"why not keep the cache alive with a cheap ping instead?\" → A ping re-reads the whole prefix at 0.1× every TTL window, for as long as the user stays away. One compaction is a single 0.1× read, and after it there's nothing expensive left to keep warm.",
+    },
+    {
       type: "keypoints",
       points: [
         "Compact at ~75% of budget — before you're forced to, leaving headroom for the summary call itself.",
@@ -400,6 +694,9 @@ old, recent = messages[:cut], messages[cut:]
         "Summarize with an explicit preservation list; freestyle summaries smooth away constraints.",
         "Test compaction behaviorally: plant a constraint, force compaction, verify the agent still honors it.",
         "Compaction fights prompt caching: every rewrite invalidates the cached prefix from the cut point forward — compact rarely, in batches, and watch cache_read_input_tokens to confirm the trade pays off (Module 2 Lesson 5).",
+        "The summary call has a bill of its own. A separate summarizer request reads the history uncached; a summary request appended to the tail of the live conversation reads it as a cache hit, as long as `system` and `tools` don't change.",
+        "Trigger with a reserve for the note and the next tool result. Take the exact count from the last response's `usage` and estimate only the new tail. Consider compacting when a session goes idle, before the cache expires.",
+        "Plan the failure ladder: retry, then a deterministic cut that says what it dropped, with the swap done atomically. Your store keeps the full transcript either way.",
         "A summary should keep decisions, constraints, and exact values; it should drop resolved retries, dead-end exploration, and chit-chat — compressing to conclusions, not transcripts.",
         "Rewriting history has a second cost on newer models: the reasoning produced after the edit fails its prefix check. Prefer the provider's own compaction and context editing, which are exempt.",
         "Server-side compaction now ships from both providers, still in beta at Anthropic: it calls that the primary strategy for most use cases, and its block is readable where OpenAI's is encrypted. Either way it changes who writes the summarizer, not the need to behaviorally test what survives.",

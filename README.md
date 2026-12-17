@@ -8,7 +8,7 @@ scores, and gate status live in your browser's localStorage.
 
 - **8 modules · 42 lessons** — rich technical content with inline code examples and explanations
 - **21 animated concept diagrams** (agent loop, tool calling, RAG pipeline, MCP handshake, …)
-- **143 quiz questions** with per-answer explanations; pass bar 80%, best score persists
+- **145 quiz questions** with per-answer explanations; pass bar 80%, best score persists
 - **8 hands-on labs** with acceptance criteria and stretch goals (3 portfolio pieces + capstone)
 - **Checkpoint gates G1–G4** computed from lessons + quiz + lab completion
 

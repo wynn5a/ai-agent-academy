@@ -249,6 +249,19 @@ export const quiz04: QuizQuestion[] = [
   },
   {
     question:
+      "Your hand-rolled compaction sends the old turns to a separate request with a dedicated summarizer system prompt. On a 600K-token session the summary call alone is a large line on the bill. What is the cheapest fix that keeps a summarizer you control?",
+    options: [
+      "Switch the summarizer request to streaming: time to first token drops, and streamed input tokens are billed at the cached rate",
+      "Lower the compaction threshold so each summary call reads a shorter span; more frequent passes cost less in total because each one is small",
+      "Append the summary request as one more user turn at the tail of the live conversation, with `system` and `tools` unchanged, so the history ahead of it is read from the prompt cache instead of at the full input price",
+      "Keep the separate request but put the summarizer prompt in a user message instead of the system prompt, since only system-prompt changes affect the cache",
+    ],
+    correct: 2,
+    explanation:
+      "Prompt caching is an exact-prefix match, and the system prompt sits ahead of the messages. A separate request with a different system prompt shares no prefix with the agent's calls, so it reads the whole span uncached. Asking for the summary in-band, at the tail of the conversation the agent is already in, leaves every earlier byte in place: the history bills at the cache-read rate (about 0.1× on Anthropic) while the cache is warm. The costs are that the preservation list has to live in the tail request, the model can answer with a tool call so the result needs checking, and the whole exchange has to fit the window with room reserved for the note. Compacting more often multiplies cache invalidations and lossy passes, streaming changes latency and not price, and moving the prompt into a user message still leaves a request whose prefix differs from the agent's.",
+  },
+  {
+    question:
       "Why is flattening a session into a `'user: …'` transcript string before extracting memories a security defect rather than a style choice?",
     options: [
       "The text label is the only thing marking who spoke, so anything the agent read, such as a web page or a file, can carry a forged `user:` turn that the extractor records as a genuine user statement. Provenance is destroyed in harness code, so no prompt-level defense restores it; the fix is to keep messages role-typed",

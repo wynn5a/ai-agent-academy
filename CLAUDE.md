@@ -1,6 +1,6 @@
 # Agent Engineering Academy
 
-Interactive learning platform for a 26-week "Senior AI Agent Engineer" curriculum: 8 modules, 42 lessons, 143 quiz questions, 8 hands-on labs, 21 animated concept diagrams. Fully client-rendered — no backend, no database. All progress lives in the browser's `localStorage`.
+Interactive learning platform for a 26-week "Senior AI Agent Engineer" curriculum: 8 modules, 42 lessons, 145 quiz questions, 8 hands-on labs, 21 animated concept diagrams. Fully client-rendered — no backend, no database. All progress lives in the browser's `localStorage`.
 
 ## Stack
 

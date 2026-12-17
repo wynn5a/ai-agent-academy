@@ -58,6 +58,20 @@ export const resources04: Resource[] = [
     kind: "essay",
   },
   {
+    title: "chengyongru — Everything I know about context compression (in Chinese)",
+    url: "https://x.com/chengyongru/status/2133118826011357482",
+    description:
+      "A harness maintainer's walk from sliding windows to summarizing at the tail of the live conversation so the summary call is a cache hit, plus triggers, fallbacks, and idle-time compaction. The source for Lesson 2's in-band section.",
+    kind: "essay",
+  },
+  {
+    title: "HKUDS/nanobot",
+    url: "https://github.com/HKUDS/nanobot",
+    description:
+      "The open-source agent the write-up above points to for the code behind it. Read its compaction path next to your own.",
+    kind: "repo",
+  },
+  {
     title: "Compaction Laundering: Provenance Destruction in Context-Compacting Coding Agents",
     url: "https://arxiv.org/abs/2610.29869",
     description:

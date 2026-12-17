@@ -9,7 +9,7 @@ export const lesson03: Lesson = {
   sections: [
     {
       type: "paragraph",
-      text: "Lesson 2 ended with a working `maybe_compact`: past a threshold, the oldest turns become an LLM-written summary. It runs, and it's the lever every team reaches for first. It's also the one that throws away the most. A summary is a lossy rewrite of history, and by late 2026 both major API providers document a second price for rewriting history that Lesson 2 never had to pay: on their newer models, a change to earlier turns doesn't only miss the prompt cache. It invalidates the model's own earlier reasoning.",
+      text: "Lesson 2 built a working `maybe_compact`: past a threshold, the oldest turns become an LLM-written summary. It runs, and it's the lever every team reaches for first. It's also the one that throws away the most. A summary is a lossy rewrite of history, and by late 2026 both major API providers document a second price for rewriting history that Lesson 2 never had to pay: on their newer models, a change to earlier turns doesn't only miss the prompt cache. It invalidates the model's own earlier reasoning.",
     },
     {
       type: "paragraph",
@@ -213,6 +213,7 @@ export const lesson03: Lesson = {
       items: [
         "**Evict only what has a cold store.** Tool results, file reads, command output: anything re-runnable or saved. Never a user message, a decision, or a constraint. For those, eviction is deletion with extra steps.",
         "**Make the stub an affordance.** Say what left, how big it was, and how to reload it. `[evicted]` alone teaches the model nothing and invites two bad outcomes: blind reloads of content it already used, or confident reasoning around data it doesn't know is missing.",
+        "**The transcript is a cold store too.** Compaction shortens the list you send, not the log you keep. A `search_history` tool over the stored session gives the model a way back to anything an eviction or a summary dropped, and the workspace is a second copy: a model that forgot a detail of a file re-reads the file. The [nanobot maintainer's write-up](https://x.com/chengyongru/status/2133118826011357482) credits this, more than summary quality alone, for why compaction rarely hurts in practice.",
         "**Clear enough to be worth it.** Anthropic's server-side clearing takes a `clear_at_least` parameter for exactly this: each clearing breaks the cache from the cleared result onward, so 'clear enough tokens to make the cache invalidation worthwhile.'",
       ],
     },
@@ -617,6 +618,10 @@ print(f"~{est(history):,} -> ~{est(fresh):,} tokens; constraint honored: "
     },
     {
       type: "paragraph",
+      text: "If you keep a summarizer of your own, Lesson 2's in-band form is the one to keep: the summary request goes at the tail of the live conversation, so the history is read from cache, and it's an append, which is the one kind of change the prefix rules allow. It's also provider-agnostic. Any API that takes a list of turns can take one more turn asking for a note. That makes it useful next to native compaction, not only in place of it. After a server-side compaction returns an item you can't read, the same tail request gets you a plain-text note of what the agent now believes its state is. You can store it, log it, and hand it to another vendor's model when the first one is down, none of which an encrypted item allows. Treat that note as a second summary with its own losses, since it's written from the compacted state and not from the original turns.",
+    },
+    {
+      type: "paragraph",
       text: "Two limits are worth knowing before you rely on either. The conversation must still fit the window when you compact: 'compact before you outgrow it, not after.' And a text summary can't carry images, documents, or fetched URLs. They 'are gone once the block replaces them.'",
     },
     {
@@ -761,7 +766,7 @@ print("constraint honored after native compaction:",
       prompt:
         '**Drill:** "Your provider ships compaction as an API feature. Why not turn it on and delete your own summarizer?"',
       answer:
-        "**Mostly, you should.** It's less code, and it's a rewrite both providers exempt from their reasoning checks: Anthropic's edits change only what Claude reads, and OpenAI's compaction keeps the reasoning items after it. Hand-rolling on a newer model costs you that exemption. | **Three reasons to keep your own:** (1) you need a preservation list, since Anthropic only accepts a custom `instructions` prompt and OpenAI's compact endpoint asks you to omit `instructions` (2) you're porting across providers or running on models the feature doesn't cover, and both of Anthropic's flavors are still beta (3) your trigger isn't a token count, say a phase boundary, a human-in-the-loop gate, or the end of a subtask. | **Either way, the test stays.** A native summary is still a summary. It loses whatever the summarizer didn't think mattered, and the first call after it reuses less cache, so compare total cost before and after. **Follow-up probe:** \"what changes if you keep the hand-rolled one on a model with preserved thinking?\" → Either strip the thinking from the turns you keep, or accept that it fails the prefix check. On some Claude models that's a 400. On others it's stale reasoning the model still reads and you still pay for. On OpenAI's newer models, put the summary at the end of the context instead of in front of recent turns.",
+        "**Mostly, you should.** It's less code, and it's a rewrite both providers exempt from their reasoning checks: Anthropic's edits change only what Claude reads, and OpenAI's compaction keeps the reasoning items after it. Hand-rolling on a newer model costs you that exemption. | **Three reasons to keep your own:** (1) you need a preservation list, since Anthropic only accepts a custom `instructions` prompt and OpenAI's compact endpoint asks you to omit `instructions` (2) you're porting across providers or running on models the feature doesn't cover, and both of Anthropic's flavors are still beta (3) your trigger isn't a token count, say a phase boundary, a human-in-the-loop gate, the end of a subtask, or a session going idle just before its cache expires. If you do keep your own, write the summary in-band at the tail (Lesson 2), so the summarizer reads the history from cache and the change is an append. | **Either way, the test stays.** A native summary is still a summary. It loses whatever the summarizer didn't think mattered, and the first call after it reuses less cache, so compare total cost before and after. **Follow-up probe:** \"what changes if you keep the hand-rolled one on a model with preserved thinking?\" → Either strip the thinking from the turns you keep, or accept that it fails the prefix check. On some Claude models that's a 400. On others it's stale reasoning the model still reads and you still pay for. On OpenAI's newer models, put the summary at the end of the context instead of in front of recent turns.",
     },
     {
       type: "keypoints",
@@ -773,6 +778,7 @@ print("constraint honored after native compaction:",
         "A stub is an affordance: what left, how big, and how to get it back. Evict only what has a cold store.",
         "Compaction isn't sufficient for hour-long tasks. Pair it with state files and context resets, because a summary doesn't give the agent a clean slate.",
         "Never flatten a conversation before summarizing it. Keep roles typed and pin constraints to user-authored text.",
+        "A hand-rolled summary belongs at the tail of the live conversation: it reads the history from cache, and it gives you a readable, portable note even beside an opaque native compaction.",
         "Anthropic's compaction block is text you can read. OpenAI's is encrypted. Either way, the planted-constraint test is the instrument.",
         "Log three numbers per pass: size before and after, cache reads on the next call, and the behavioral test.",
       ],
