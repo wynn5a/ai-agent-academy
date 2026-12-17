@@ -17,7 +17,7 @@ export const lesson03: Lesson = {
       title: "a minimal stdio client",
       code: `# client.py — connects to server.py over stdio.
 # This is a TWO-FILE program: save Lesson 2's server as server.py next to
-# this file, then run \`python client.py\` from a terminal (pip install mcp
+# this file, then run \`python client.py\` from a terminal (pip install "mcp<2"
 # first). It spawns the server as a subprocess, so it isn't a single Colab
 # cell — the client owns the server's whole lifetime.
 import asyncio

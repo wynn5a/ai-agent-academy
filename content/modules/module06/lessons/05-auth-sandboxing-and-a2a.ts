@@ -26,7 +26,7 @@ export const lesson05: Lesson = {
       title: "gating a destructive tool behind confirm",
       code: `# Colab cell 1 — run once. No external API needed: a stub orders API lets
 # the two-phase gate actually run so you can see preview vs. action.
-!pip install -q mcp
+!pip install -q "mcp<2"   # this lesson uses the 1.x API; 2.x renames FastMCP
 
 from collections import namedtuple
 

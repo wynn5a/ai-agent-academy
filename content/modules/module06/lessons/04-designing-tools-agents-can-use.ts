@@ -55,7 +55,7 @@ export const lesson04: Lesson = {
       title: "the rewrite: from get_data(id) to a task-level tool",
       code: `# Colab cell 1 — run once. No external API needed: a stub CRM lets the
 # well-designed tool actually run so you can see each branch's output.
-!pip install -q mcp
+!pip install -q "mcp<2"   # this lesson uses the 1.x API; 2.x renames FastMCP
 
 from collections import namedtuple
 

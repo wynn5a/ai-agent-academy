@@ -41,7 +41,7 @@ export const lesson02: Lesson = {
       title: "a FastMCP server: tools",
       code: `# Colab cell 1 — run once. Installs the official 'mcp' SDK. No external
 # API needed: the tool queries an in-memory store so you can see it run.
-!pip install -q mcp
+!pip install -q "mcp<2"   # this lesson uses the 1.x API; 2.x renames FastMCP
 
 import os
 

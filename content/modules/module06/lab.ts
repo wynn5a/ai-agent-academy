@@ -10,7 +10,7 @@ export const lab06: Lab = {
       type: "callout",
       kind: "info",
       title: "Before you start",
-      text: 'New dependencies: `pip install "mcp[cli]" pytest`. **Docker Desktop must be installed and running** — the `run_python` sandbox criterion is a `docker run` under the hood and cannot pass without it. You also need a real MCP client for the connect criterion (Claude Desktop or Claude Code) and credentials for whichever API you wrap. Budget two to three days including the three test layers.',
+      text: 'New dependencies: `pip install "mcp[cli]<2" pytest` (the lab uses the 1.x SDK API; 2.x renames `FastMCP`). **Docker Desktop must be installed and running** — the `run_python` sandbox criterion is a `docker run` under the hood and cannot pass without it. You also need a real MCP client for the connect criterion (Claude Desktop or Claude Code) and credentials for whichever API you wrap. Budget two to three days including the three test layers.',
     },
     {
       type: "heading",
